@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Line projector</title>
+</head>
+<body>
+    <div class="wrapper">
+        <canvas id="main_canvas"></canvas>
+    </div>
+    <div class="action_bar">
+        <button id="calculate">Calculate</button>
+    </div>
+    <style>
+    body{
+        background-color: green;
+        margin:0;
+    }
+    canvas{
+        overflow: hidden;
+    }
+    .wrapper{
+        background-color: white;
+        padding: 0;
+    }
+    .action_bar{
+        padding:20px;
+        display: flex;
+        justify-content: space-evenly;
+    }
+    button{
+        background-color: white;
+        font-size: 2em;
+        padding: 10px;
+    }
+</style>
+    <script>
+        // Set up canvas
+        const canvas = document.getElementById("main_canvas");
+        canvas.width = window.innerWidth;
+        canvas.height = Math.min(window.innerWidth/2, window.innerHeight*4/5);
+        const ctx = canvas.getContext("2d");
+        const x_offset = canvas.offsetLeft;
+        const y_offset = canvas.offsetTop;
+        const drop_off = {
+            x: null,
+            y: null,
+        }
+
+        // function
+        const extract = (event, callback) => {
+            return callback(event.x - x_offset, event.y - y_offset)
+        }
+        const traceX = []
+        const traceY = []
+        const track = (x,y)=>{
+            traceX.push(x)
+            traceY.push(y)
+        }
+        const draw = (x,y) => {
+            ctx.lineTo(x,y);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x,y);
+            track(x,y);
+        }
+        const draw_array = (x_arr, y_arr) => {
+            ctx.beginPath();
+            ctx.moveTo(x_arr[0], y_arr[0])
+            for(let i = 1; i<x_arr.length; i++){
+                x = x_arr[i]
+                y = y_arr[i]
+                ctx.lineTo(x,y);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(x,y);
+            }
+            ctx.stroke();
+        }
+        const clear = () =>{
+            ctx.clearRect(0,0, canvas.width, canvas.height)
+        }
+        
+        // add event listener
+        let available = false
+        canvas.onmousedown = (event) => {
+            available = true
+            return extract(event, (x,y)=>{
+                if (drop_off.x == null | drop_off.y == null){
+                    clear()
+                    traceX.length = 0;
+                    traceY.length = 0;
+                    ctx.lineWidth = 5;
+                    ctx.strokeStyle = "green";      
+                    ctx.moveTo(x,y);
+                    ctx.beginPath();
+                }else{
+                    ctx.beginPath();
+                    ctx.moveTo(drop_off.x, drop_off.y)
+                    ctx.lineTo(x,y);
+                    ctx.stroke()
+                    ctx.beginPath();
+                }
+                track(x,y);
+            })
+        }
+        const stop_draw_handler = (event) => {
+            if(available == true){
+                available = false
+                existing_point = null
+                return extract(event, (x,y)=>{
+                    ctx.lineTo(x,y);
+                    ctx.stroke();
+                    drop_off.x = x
+                    drop_off.y = y
+                })
+            }
+        }
+        canvas.onmouseup = stop_draw_handler
+        canvas.onmouseleave = stop_draw_handler
+        canvas.onmousemove = (event) =>{
+            if(available){
+                return extract(event, draw)
+            }
+        }
+
+        // Sanatise
+        const sanatise = ()=>{
+            if (traceX.length==0){
+                return []
+            }
+            differences = []
+            for(let i = 1; i<traceX.length; i++){
+                delta = traceX[i] - traceX[i-1]
+                if(delta <= 0){
+                    traceX.splice(i,1)
+                    traceY.splice(i,1)
+                    i-=1
+                }else{
+                    differences.push(delta)
+                }
+            }
+            clear()
+            let y_start = traceY[0]
+            let y_end = traceY[traceY.length-1]
+            let x_start = traceX[0]
+            let x_end = traceX[traceX.length-1]
+            let slope = (y_start - y_end) / (x_start + canvas.width - x_end)
+            let offsetstart = y_start - x_start * slope
+            traceX.unshift(0)
+            traceX.push(canvas.width)
+            traceY.unshift(offsetstart)
+            traceY.push(offsetstart)
+            console.log(traceX, traceY)
+            draw_array(traceX, traceY)
+        }
+
+        
+        // math operations
+        const line_dot_cos = (x, lin_grad, lin_offset, freq) =>{
+            let k = lin_grad
+            let c = lin_offset
+            let m = freq
+            return (k*x+c) * Math.sin(m*x) / m + k * Math.cos(m*x) /m /m
+        }
+        const line_dot_sin = (x, lin_grad, lin_offset, freq) =>{
+            let k = lin_grad
+            let c = lin_offset
+            let m = freq
+            return - (k*x+c) * Math.cos(m*x) / m + k * Math.sin(m*x) /m /m
+        }
+
+        const calculate = () =>{
+            sanatise()
+            let degree_approximate = 20
+            let constant = 0
+            for(let j = 1; j<traceX.length; j++){
+                x_1 = traceX[j-1] /canvas.width * 2 * Math.PI
+                x_2 = traceX[j]/canvas.width * 2 * Math.PI
+                y_1 = canvas.height - traceY[j-1]
+                y_2 = canvas.height - traceY[j]
+                grad_lin = (y_2 - y_1)/(x_2 - x_1)
+                lin_offset = y_1 - x_1 * grad_lin
+                constant += grad_lin/2 * x_2 * x_2 + lin_offset * x_2 - (grad_lin/2 * x_1 * x_1 + lin_offset * x_1)
+            }
+            constant/=2*Math.PI
+            console.log(constant)
+            let sin_coefs = []
+            let cos_coefs = []
+            for(let m=1; m<degree_approximate; m++){
+                total_sin_inner_product = 0
+                total_cos_inner_product = 0
+                for(let j=1; j<traceX.length; j++){
+                    x_1 = traceX[j-1]/canvas.width * 2 * Math.PI
+                    x_2 = traceX[j]/canvas.width * 2 * Math.PI
+                    y_1 = canvas.height - traceY[j-1]
+                    y_2 = canvas.height - traceY[j]
+                    grad_lin = (y_2 - y_1)/(x_2 - x_1)
+                    lin_offset = y_1 - x_1 * grad_lin
+                    total_sin_inner_product += line_dot_sin(x_2, grad_lin, lin_offset, m)-line_dot_sin(x_1, grad_lin, lin_offset, m)
+                    total_cos_inner_product += line_dot_cos(x_2, grad_lin, lin_offset, m)-line_dot_cos(x_1, grad_lin, lin_offset, m)
+                }
+                cos_coefs.push(total_cos_inner_product/Math.PI)
+                sin_coefs.push(total_sin_inner_product/Math.PI)
+            }
+            console.log(sin_coefs, cos_coefs)
+            let rs = []
+            let ys = []
+            ctx.strokeStyle = "red";
+            ctx.lineWidth=3;
+            for(let r=1; r<canvas.width; r+=1){
+                x = r/canvas.width * 2 * Math.PI
+                y = 0
+                for(let i=1; i<degree_approximate; i++){
+                    y+=sin_coefs[i-1]*Math.sin(i*x) + cos_coefs[i-1]*Math.cos(i*x)
+                }
+                rs.push(r)
+                ys.push(canvas.height-y-constant)
+            }
+            draw_array(rs, ys)
+            drop_off.x = null
+        }
+        let calc_btn = document.getElementById("calculate")
+        calc_btn.onclick = calculate
+
+    </script>
+</body>
+</html>
